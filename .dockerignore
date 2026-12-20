@@ -1,0 +1,15 @@
+.git
+.venv
+build
+dist
+host_agent
+assets
+scripts
+tests
+.pytest_cache
+__pycache__
+*.pyc
+*.pyo
+*.pyd
+.env
+deploy/.env

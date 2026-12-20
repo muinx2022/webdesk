@@ -1,0 +1,28 @@
+# Python virtual environments
+.venv/
+venv/
+ENV/
+
+# Byte-compiled / cache files
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# PyInstaller build outputs
+build/
+dist/
+
+# Environment secrets (keep *.example templates tracked)
+.env
+deploy/.env
+
+# Logs & temporary files
+*.log
+*.tmp
+*.part
+
+# OS / Editor files
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/

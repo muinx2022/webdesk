@@ -1,0 +1,53 @@
+services:
+  webdesk:
+    build:
+      context: ..
+      dockerfile: Dockerfile
+    container_name: webdesk-server
+    restart: unless-stopped
+    environment:
+      WEBDESK_HOST: "0.0.0.0"
+      WEBDESK_PORT: "17890"
+      WEBDESK_MAX_SESSIONS_PER_HOST: "${WEBDESK_MAX_SESSIONS_PER_HOST:-4}"
+      WEBDESK_TRUSTED_PROXIES: "127.0.0.1,::1,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16"
+      WEBDESK_TURN_URLS: "turn:${WEBDESK_DOMAIN}:3478?transport=udp,turn:${WEBDESK_DOMAIN}:3478?transport=tcp"
+      WEBDESK_TURN_SECRET: "${WEBDESK_TURN_SECRET}"
+      WEBDESK_TURN_TTL: "43200"
+    expose:
+      - "17890"
+
+  caddy:
+    image: caddy:2-alpine
+    container_name: webdesk-caddy
+    restart: unless-stopped
+    depends_on:
+      - webdesk
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    environment:
+      WEBDESK_DOMAIN: "${WEBDESK_DOMAIN}"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+
+  coturn:
+    image: coturn/coturn:latest
+    container_name: webdesk-coturn
+    restart: unless-stopped
+    network_mode: host
+    environment:
+      WEBDESK_DOMAIN: "${WEBDESK_DOMAIN}"
+      PUBLIC_IP: "${PUBLIC_IP:-}"
+      WEBDESK_TURN_SECRET: "${WEBDESK_TURN_SECRET}"
+      TURN_MIN_PORT: "${TURN_MIN_PORT:-49160}"
+      TURN_MAX_PORT: "${TURN_MAX_PORT:-49200}"
+    volumes:
+      - ./coturn-entrypoint.sh:/usr/local/bin/coturn-entrypoint.sh:ro
+    entrypoint: ["/bin/sh", "/usr/local/bin/coturn-entrypoint.sh"]
+
+volumes:
+  caddy_data:
+  caddy_config:

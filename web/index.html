@@ -1,0 +1,600 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>WebDesk — Browser Remote Desktop</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230f172a'/%3E%3Cpath d='M9 10h14a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H9a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2z' fill='none' stroke='%23ef4444' stroke-width='2.5'/%3E%3Cpath d='M13 16l4-3v6l-4-3z' fill='%23ef4444'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="./styles.css?v=9">
+</head>
+<body>
+  <!-- =========================================================
+       VIEW 1: CONNECT LOBBY
+       ========================================================= -->
+  <div id="lobby-view" class="lobby-view">
+    <header class="lobby-header">
+      <div class="brand">
+        <div class="brand-logo" aria-hidden="true">
+          <svg viewBox="0 0 36 36" fill="none" xmlns="http://www.w3.org/2000/svg">
+            <rect x="2" y="2" width="32" height="32" rx="9" fill="rgba(239, 68, 68, 0.14)" stroke="rgba(239, 68, 68, 0.45)" stroke-width="1.5"/>
+            <rect x="8" y="9" width="20" height="14" rx="2.5" stroke="#ef4444" stroke-width="2.2"/>
+            <path d="M14 27h8" stroke="#ef4444" stroke-width="2.2" stroke-linecap="round"/>
+            <path d="M18 23v4" stroke="#ef4444" stroke-width="2.2" stroke-linecap="round"/>
+            <path d="M15.5 13.5l5 2.5-5 2.5v-5z" fill="#ef4444"/>
+          </svg>
+        </div>
+        <div class="brand-text">
+          <h1 class="brand-title">WebDesk</h1>
+          <p class="brand-subtitle">Browser Remote Desktop</p>
+        </div>
+      </div>
+
+      <button
+        id="server-status-pill"
+        type="button"
+        class="status-pill status-connecting"
+        title="Signaling server connection status"
+      >
+        <span id="server-status-dot" class="status-dot" aria-hidden="true"></span>
+        <span id="server-status-text">Connecting...</span>
+      </button>
+    </header>
+
+    <main class="lobby-main">
+      <section class="card connect-card" aria-labelledby="connect-heading">
+        <div class="card-header">
+          <div>
+            <h2 id="connect-heading" class="card-title">Remote Desk</h2>
+            <p class="card-description">Enter the 9-digit Desk ID of the machine you want to control.</p>
+          </div>
+          <span class="encryption-badge" title="End-to-end WebRTC DTLS/SRTP encrypted peer session">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <rect x="3" y="11" width="18" height="11" rx="2" ry="2"/>
+              <path d="M7 11V7a5 5 0 0 1 10 0v4"/>
+            </svg>
+            WebRTC Encrypted
+          </span>
+        </div>
+
+        <form id="connect-form" class="connect-form" novalidate>
+          <div class="field-group">
+            <label for="desk-id-input" class="field-label">Remote Desk ID</label>
+            <div class="desk-id-input-wrap">
+              <input
+                id="desk-id-input"
+                name="deskId"
+                type="text"
+                inputmode="numeric"
+                autocomplete="off"
+                spellcheck="false"
+                maxlength="11"
+                placeholder="000 000 000"
+                class="desk-id-input"
+                aria-describedby="desk-id-hint"
+                required
+              >
+              <button
+                id="clear-desk-id-btn"
+                type="button"
+                class="icon-clear-btn"
+                title="Clear Desk ID"
+                aria-label="Clear Desk ID"
+                hidden
+              >
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <line x1="18" y1="6" x2="6" y2="18"/>
+                  <line x1="6" y1="6" x2="18" y2="18"/>
+                </svg>
+              </button>
+            </div>
+            <span id="desk-id-hint" class="field-hint">9 digits, automatically formatted as XXX XXX XXX</span>
+          </div>
+
+          <div class="field-row">
+            <div class="field-group">
+              <label for="viewer-name-input" class="field-label">Your Name</label>
+              <input
+                id="viewer-name-input"
+                name="viewerName"
+                type="text"
+                maxlength="64"
+                placeholder="Web Viewer"
+                class="text-input"
+                autocomplete="name"
+              >
+            </div>
+          </div>
+
+          <div class="password-section">
+            <div class="password-header-row">
+              <button
+                id="password-toggle-btn"
+                type="button"
+                class="password-toggle-btn"
+                aria-expanded="false"
+                aria-controls="password-collapse"
+              >
+                <svg class="chevron-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <polyline points="9 18 15 12 9 6"/>
+                </svg>
+                <span>Password (optional) — Unattended Access</span>
+                <span id="password-set-dot" class="password-set-dot" hidden title="Password entered"></span>
+              </button>
+
+              <span id="saved-token-badge" class="saved-token-badge" hidden>
+                <span aria-hidden="true">🔑</span>
+                <span>Đã nhớ mật khẩu</span>
+                <button id="forget-token-btn" type="button" class="forget-token-btn" title="Xóa mật khẩu đã lưu của ID này">Xóa</button>
+              </span>
+            </div>
+
+            <div id="password-collapse" class="password-collapse" hidden>
+              <div class="password-input-wrap">
+                <input
+                  id="password-input"
+                  name="password"
+                  type="password"
+                  autocomplete="current-password"
+                  placeholder="Enter unattended access password"
+                  class="text-input password-input"
+                >
+                <button
+                  id="password-visibility-btn"
+                  type="button"
+                  class="icon-eye-btn"
+                  title="Show password"
+                  aria-label="Show password"
+                  aria-pressed="false"
+                >
+                  <svg class="eye-open" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/>
+                    <circle cx="12" cy="12" r="3"/>
+                  </svg>
+                  <svg class="eye-closed" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" hidden>
+                    <path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94"/>
+                    <path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19"/>
+                    <line x1="1" y1="1" x2="23" y2="23"/>
+                  </svg>
+                </button>
+              </div>
+              <label class="remember-password-label" for="remember-password-checkbox">
+                <input id="remember-password-checkbox" type="checkbox" checked>
+                <span>Ghi nhớ mật khẩu tự động kết nối trên thiết bị này</span>
+              </label>
+            </div>
+          </div>
+
+          <div id="lobby-alert" class="lobby-alert" role="alert" hidden>
+            <svg class="alert-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="12" cy="12" r="10"/>
+              <line x1="12" y1="8" x2="12" y2="12"/>
+              <line x1="12" y1="16" x2="12.01" y2="16"/>
+            </svg>
+            <span id="lobby-alert-text" class="alert-text"></span>
+            <button id="lobby-alert-close" type="button" class="alert-close" aria-label="Dismiss message">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <line x1="18" y1="6" x2="6" y2="18"/>
+                <line x1="6" y1="6" x2="18" y2="18"/>
+              </svg>
+            </button>
+          </div>
+
+          <button id="connect-btn" type="submit" class="btn-primary connect-btn">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M5 12h14"/>
+              <path d="M12 5l7 7-7 7"/>
+            </svg>
+            <span>Connect</span>
+          </button>
+        </form>
+      </section>
+
+      <section id="recent-desks-section" class="card recent-card" aria-labelledby="recent-heading">
+        <div class="recent-header">
+          <div class="recent-title-group">
+            <h2 id="recent-heading" class="card-title">Recent Desks</h2>
+            <span id="recent-count-badge" class="count-badge">0</span>
+          </div>
+          <button id="clear-recent-btn" type="button" class="btn-link" hidden>Clear all</button>
+        </div>
+
+        <div id="recent-desks-list" class="recent-grid" role="list"></div>
+
+        <div id="recent-empty" class="recent-empty">
+          <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <rect x="2" y="3" width="20" height="14" rx="2"/>
+            <line x1="8" y1="21" x2="16" y2="21"/>
+            <line x1="12" y1="17" x2="12" y2="21"/>
+          </svg>
+          <p>No recent sessions yet. Connected Desk IDs will appear here for quick reconnect.</p>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- =========================================================
+       WAITING / CONSENT MODAL
+       ========================================================= -->
+  <div
+    id="waiting-overlay"
+    class="waiting-overlay"
+    role="dialog"
+    aria-modal="true"
+    aria-labelledby="waiting-title"
+    hidden
+  >
+    <div class="waiting-modal">
+      <div class="spinner-ring" aria-hidden="true">
+        <div></div><div></div><div></div><div></div>
+      </div>
+      <h3 id="waiting-title" class="waiting-title">Waiting for Host 000 000 000 to accept...</h3>
+      <p id="waiting-subtitle" class="waiting-subtitle">
+        Please accept the connection prompt on the remote computer.
+      </p>
+      <div class="waiting-actions">
+        <button id="cancel-connect-btn" type="button" class="btn-secondary">Cancel</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- =========================================================
+       VIEW 2: ACTIVE REMOTE SESSION
+       ========================================================= -->
+  <div id="session-view" class="session-view" hidden>
+    <!-- Floating AnyDesk-style Draggable Sticker -->
+    <button
+      id="desk-sticker"
+      type="button"
+      class="desk-sticker"
+      aria-expanded="false"
+      aria-controls="session-panel"
+      aria-label="Open WebDesk session controls"
+      title="WebDesk Controls (drag to move)"
+    >
+      <svg class="sticker-icon" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <rect x="2" y="3" width="20" height="14" rx="2.5"/>
+        <path d="M8 21h8"/>
+        <path d="M12 17v4"/>
+        <polygon points="10,7.5 15,10 10,12.5" fill="currentColor" stroke="none"/>
+      </svg>
+      <span id="sticker-dot" class="sticker-dot" aria-hidden="true"></span>
+    </button>
+
+    <!-- Auto-Hide Popover Control Panel -->
+    <div
+      id="session-panel"
+      class="session-panel"
+      role="dialog"
+      aria-label="Remote session controls"
+      hidden
+    >
+      <div class="panel-header">
+        <div class="panel-identity">
+          <span class="live-dot" title="Connected" aria-hidden="true"></span>
+          <span id="session-desk-id" class="session-desk-id">000 000 000</span>
+        </div>
+
+        <div id="telemetry-pill" class="telemetry-pill" title="Codec • Resolution • Frame Rate • Bitrate • Round-Trip Latency">
+          <span id="telemetry-text">--x-- • -- FPS • -- ms</span>
+        </div>
+
+        <div class="panel-header-actions">
+          <button
+            id="toolbar-pin-btn"
+            type="button"
+            class="panel-icon-btn"
+            aria-pressed="false"
+            title="Pin panel open"
+            aria-label="Pin panel open"
+          >
+            📌
+          </button>
+          <button
+            id="panel-close-btn"
+            type="button"
+            class="panel-icon-btn"
+            title="Close menu"
+            aria-label="Close menu"
+          >
+            ×
+          </button>
+        </div>
+      </div>
+
+      <div class="panel-grid">
+        <button
+          id="text-input-toggle-btn"
+          type="button"
+          class="panel-btn panel-btn-accent"
+          aria-pressed="false"
+          aria-controls="text-input-bar"
+          title="Mở thanh gõ Tiếng Việt / Dán dữ liệu từ ngoài"
+        >
+          <span aria-hidden="true">⌨</span>
+          <span>Gõ / Dán Text</span>
+        </button>
+
+        <button
+          id="files-toggle-btn"
+          type="button"
+          class="panel-btn panel-btn-files"
+          aria-pressed="false"
+          aria-controls="file-manager-modal"
+          title="Mở trình quản lý &amp; truyền file 2 chiều"
+        >
+          <span aria-hidden="true">📁</span>
+          <span>Truyền File</span>
+        </button>
+
+        <div id="monitor-select-wrap" class="panel-select-wrap panel-span-2">
+          <label class="sr-only" for="monitor-select">Chọn màn hình hiển thị</label>
+          <select id="monitor-select" class="panel-select" title="Chọn màn hình hiển thị (Display)">
+            <option value="1">🖥 Display 1</option>
+          </select>
+        </div>
+
+        <button
+          id="control-toggle-btn"
+          type="button"
+          class="panel-btn tb-btn-control is-active"
+          aria-pressed="true"
+          title="Toggle mouse &amp; keyboard control"
+        >
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M3 3l7.07 16.97 2.51-7.39 7.39-2.51L3 3z"/>
+            <path d="M13 13l6 6"/>
+          </svg>
+          <span id="control-toggle-label">Control: ON</span>
+        </button>
+
+        <div class="panel-select-wrap">
+          <label class="sr-only" for="quality-select">Stream Quality Preset</label>
+          <select id="quality-select" class="panel-select" title="Video stream quality preset">
+            <option value="low">Low · 720p (3M)</option>
+            <option value="balanced">Balanced · 1080p (8M)</option>
+            <option value="high" selected>High · 2K (12M)</option>
+            <option value="ultra">Ultra · 4K (16M)</option>
+          </select>
+        </div>
+
+        <button
+          id="view-mode-btn"
+          type="button"
+          class="panel-btn"
+          title="Switch between Fit Screen and 1:1 Native resolution"
+        >
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <rect x="3" y="3" width="18" height="18" rx="2"/>
+            <path d="M9 9h6v6H9z"/>
+          </svg>
+          <span id="view-mode-label">Fit Screen</span>
+        </button>
+
+        <button
+          id="fullscreen-btn"
+          type="button"
+          class="panel-btn"
+          title="Toggle Fullscreen"
+          aria-label="Toggle Fullscreen"
+        >
+          <svg id="fs-enter-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <polyline points="15 3 21 3 21 9"/>
+            <polyline points="9 21 3 21 3 15"/>
+            <line x1="21" y1="3" x2="14" y2="10"/>
+            <line x1="3" y1="21" x2="10" y2="14"/>
+          </svg>
+          <svg id="fs-exit-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" hidden>
+            <polyline points="4 14 10 14 10 20"/>
+            <polyline points="20 10 14 10 14 4"/>
+            <line x1="14" y1="10" x2="21" y2="3"/>
+            <line x1="3" y1="21" x2="10" y2="14"/>
+          </svg>
+          <span>Fullscreen</span>
+        </button>
+
+        <div class="zoom-control-row panel-span-2" role="group" aria-label="Zoom controls">
+          <button id="zoom-out-btn" type="button" class="panel-btn zoom-step-btn" title="Thu nhỏ (Zoom Out)" aria-label="Zoom Out">−</button>
+          <button id="zoom-reset-btn" type="button" class="panel-btn zoom-reset-btn" title="Đặt lại thu phóng 100%">Zoom: 100%</button>
+          <button id="zoom-in-btn" type="button" class="panel-btn zoom-step-btn" title="Phóng to (Zoom In)" aria-label="Zoom In">+</button>
+        </div>
+
+        <div id="special-keys-wrapper" class="dropdown-wrapper panel-span-2">
+          <button
+            id="special-keys-btn"
+            type="button"
+            class="panel-btn panel-btn-full"
+            aria-haspopup="menu"
+            aria-expanded="false"
+            title="Send special key combinations to remote PC"
+          >
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <rect x="2" y="6" width="20" height="12" rx="2"/>
+              <path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M8 14h8"/>
+            </svg>
+            <span>Special Keys</span>
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <polyline points="6 9 12 15 18 9"/>
+            </svg>
+          </button>
+
+          <div id="special-keys-menu" class="panel-keys-menu" role="menu" hidden>
+            <button type="button" class="dropdown-item" role="menuitem" data-action="win">
+              <span>Windows Key</span>
+              <kbd>Win</kbd>
+            </button>
+            <button type="button" class="dropdown-item" role="menuitem" data-action="alt_tab">
+              <span>Alt + Tab</span>
+              <kbd>Alt+Tab</kbd>
+            </button>
+            <button type="button" class="dropdown-item" role="menuitem" data-action="task_manager">
+              <span>Task Manager</span>
+              <kbd>Ctrl+Shift+Esc</kbd>
+            </button>
+            <button type="button" class="dropdown-item" role="menuitem" data-action="show_desktop">
+              <span>Show Desktop</span>
+              <kbd>Win+D</kbd>
+            </button>
+          </div>
+        </div>
+
+        <button id="disconnect-btn" type="button" class="panel-btn tb-btn-disconnect panel-span-2" title="Disconnect session">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M18.36 6.64a9 9 0 1 1-12.73 0"/>
+            <line x1="12" y1="2" x2="12" y2="12"/>
+          </svg>
+          <span>Disconnect</span>
+        </button>
+      </div>
+    </div>
+
+    <!-- Video Stage -->
+    <div id="video-stage" class="video-stage mode-fit">
+      <video id="remote-video" autoplay playsinline muted tabindex="0"></video>
+    </div>
+
+    <!-- Floating Zoom Reset Indicator -->
+    <button id="zoom-indicator-btn" type="button" class="zoom-indicator-btn" title="Chạm để về 100%" hidden>100% · Reset</button>
+
+    <!-- Stream Negotiating Overlay (hidden once first frame plays) -->
+    <div id="stream-loading-overlay" class="stream-loading-overlay" hidden>
+      <div class="spinner-ring spinner-sm" aria-hidden="true">
+        <div></div><div></div><div></div><div></div>
+      </div>
+      <span id="stream-loading-text">Establishing peer video stream...</span>
+    </div>
+
+    <!-- Floating Text / Paste / Mobile Keyboard Bar -->
+    <div id="text-input-bar" class="text-input-bar" role="region" aria-label="Remote text input and mobile keys" hidden>
+      <div class="text-input-row">
+        <input
+          id="remote-text-input"
+          type="text"
+          class="remote-text-input"
+          autocomplete="off"
+          autocorrect="off"
+          autocapitalize="off"
+          spellcheck="false"
+          placeholder="Nhập chữ / Tiếng Việt / Dán từ máy ngoài..."
+          aria-label="Text to send or paste to remote computer"
+        >
+        <button id="remote-text-paste-btn" type="button" class="text-bar-btn text-bar-btn-primary" title="Dán qua Clipboard + Ctrl+V (khuyên dùng cho App/Chrome/VS Code)">
+          Dán
+        </button>
+        <button id="remote-text-send-btn" type="button" class="text-bar-btn text-bar-btn-secondary" title="Gõ từng ký tự trực tiếp">
+          Gõ
+        </button>
+        <button id="remote-text-send-enter-btn" type="button" class="text-bar-btn text-bar-btn-secondary" title="Gửi kèm phím Enter">
+          + ↵
+        </button>
+        <button id="remote-text-close-btn" type="button" class="text-bar-btn text-bar-close-btn" aria-label="Đóng thanh nhập chữ" title="Đóng">
+          ×
+        </button>
+      </div>
+      <div class="quick-keys-row">
+        <button type="button" class="quick-key-btn" data-quick-key="Backspace">⌫ Backspace</button>
+        <button type="button" class="quick-key-btn" data-quick-key="Enter">↵ Enter</button>
+        <button type="button" class="quick-key-btn" data-quick-key="Tab">Tab</button>
+        <button type="button" class="quick-key-btn" data-quick-key="Escape">Esc</button>
+        <button type="button" class="quick-key-btn quick-key-combo" data-quick-combo="ctrl_v">Ctrl+V</button>
+      </div>
+    </div>
+
+    <!-- Two-Way File Manager Modal -->
+    <div
+      id="file-manager-modal"
+      class="file-manager-modal"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="fm-title"
+      tabindex="-1"
+      hidden
+    >
+      <div class="fm-header">
+        <h3 id="fm-title" class="fm-title">
+          <span aria-hidden="true">📁</span>
+          <span>Truyền File<span class="fm-desktop-only"> 2 Chiều</span></span>
+        </h3>
+        <div class="fm-header-actions">
+          <button
+            id="fm-refresh-btn"
+            type="button"
+            class="fm-btn fm-btn-icon"
+            title="Làm mới danh sách thư mục"
+            aria-label="Làm mới danh sách thư mục"
+          >
+            <span aria-hidden="true">🔄</span>
+            <span class="fm-btn-label">Làm mới</span>
+          </button>
+          <button
+            id="fm-upload-btn"
+            type="button"
+            class="fm-btn fm-btn-primary"
+            title="Tải file lên thư mục hiện tại trên Host"
+          >
+            <span aria-hidden="true">⬆</span>
+            <span>Tải lên<span class="fm-desktop-only"> Host</span></span>
+          </button>
+          <input id="file-upload-input" type="file" multiple hidden>
+          <button
+            id="fm-close-btn"
+            type="button"
+            class="fm-close-btn"
+            title="Đóng trình truyền file"
+            aria-label="Đóng trình truyền file"
+          >
+            ×
+          </button>
+        </div>
+      </div>
+
+      <div id="fm-roots-bar" class="fm-roots-bar" role="toolbar" aria-label="Lối tắt thư mục"></div>
+
+      <div id="fm-path-bar" class="fm-path-bar">
+        <button
+          id="fm-up-btn"
+          type="button"
+          class="fm-up-btn"
+          title="Lên thư mục cha"
+          aria-label="Lên thư mục cha"
+          disabled
+        >
+          <span aria-hidden="true">⬅</span>
+          <span class="fm-btn-label">Lên</span>
+        </button>
+        <div id="fm-current-path" class="fm-current-path" title="">Đang chờ kết nối...</div>
+      </div>
+
+      <div id="fm-transfer-bar" class="fm-transfer-bar" hidden>
+        <div class="fm-transfer-top">
+          <div class="fm-transfer-title-wrap">
+            <span id="fm-transfer-name" class="fm-transfer-name"></span>
+            <span id="fm-transfer-queue" class="fm-transfer-queue" hidden></span>
+          </div>
+          <button id="fm-transfer-cancel-btn" type="button" class="fm-cancel-btn">Hủy</button>
+        </div>
+        <div class="fm-progress-track" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="fm-progress-track">
+          <div id="fm-progress-fill" class="fm-progress-fill"></div>
+        </div>
+        <div class="fm-transfer-meta">
+          <span id="fm-transfer-detail" class="fm-transfer-detail">0 / 0 MB</span>
+          <span id="fm-transfer-pct" class="fm-transfer-pct">0%</span>
+        </div>
+      </div>
+
+      <div id="fm-list" class="fm-list" role="list"></div>
+
+      <div id="fm-drop-overlay" class="fm-drop-overlay" aria-hidden="true" hidden>
+        <div class="fm-drop-box">
+          <span class="fm-drop-icon" aria-hidden="true">⬆</span>
+          <span>Thả file để tải lên thư mục hiện tại</span>
+        </div>
+      </div>
+    </div>
+
+    <!-- Session Toast -->
+    <div id="session-toast" class="session-toast" role="status" aria-live="polite" hidden></div>
+  </div>
+
+  <script type="module" src="./js/app.js?v=9"></script>
+</body>
+</html>

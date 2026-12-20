@@ -1,0 +1,19 @@
+services:
+  webdesk:
+    build:
+      context: ..
+      dockerfile: Dockerfile
+    container_name: webdesk-server
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${WEBDESK_LOCAL_PORT:-8098}:17890"
+    environment:
+      WEBDESK_HOST: "0.0.0.0"
+      WEBDESK_PORT: "17890"
+      WEBDESK_MAX_SESSIONS_PER_HOST: "${WEBDESK_MAX_SESSIONS_PER_HOST:-4}"
+      WEBDESK_TRUSTED_PROXIES: "127.0.0.1,::1,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16"
+      WEBDESK_CF_TURN_KEY_ID: "${WEBDESK_CF_TURN_KEY_ID:-}"
+      WEBDESK_CF_TURN_API_TOKEN: "${WEBDESK_CF_TURN_API_TOKEN:-}"
+      WEBDESK_TURN_URLS: "${WEBDESK_TURN_URLS:-}"
+      WEBDESK_TURN_SECRET: "${WEBDESK_TURN_SECRET:-}"
+      WEBDESK_TURN_TTL: "${WEBDESK_TURN_TTL:-43200}"
