@@ -312,6 +312,18 @@ export class SignalingClient {
   }
 
   /**
+   * Query online status and host_name metadata for up to 20 Desk IDs.
+   * @param {string[]} deskIds
+   */
+  sendQueryHosts(deskIds) {
+    if (!Array.isArray(deskIds) || deskIds.length === 0) return false;
+    return this.send({
+      type: 'query_hosts',
+      desk_ids: deskIds.slice(0, 20),
+    });
+  }
+
+  /**
    * Terminate an active or pending session.
    * @param {string} sessionId
    * @param {string} [reason='user_disconnect']

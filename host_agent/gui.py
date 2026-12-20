@@ -17,7 +17,7 @@ from urllib.parse import urlsplit
 
 from PIL import ImageTk
 
-from .config import HostConfig, default_transfers_dir
+from .config import HostConfig, _sanitize_alias, default_transfers_dir
 from .embedded_server import EmbeddedServerController
 from .rtc_host import (
     DEFAULT_CONSENT_TIMEOUT,
@@ -137,6 +137,7 @@ class WebDeskHostGUI:
         self._pending_resolve_fn: Any | None = None
         self._copy_reset_after_id: str | None = None
         self._copy_link_reset_after_id: str | None = None
+        self._alias_reset_after_id: str | None = None
         self._window_icon_photo: Any | None = None
 
         self._tray_status = "connecting"
@@ -311,6 +312,55 @@ class WebDeskHostGUI:
             cursor="hand2",
         )
         self._copy_btn.pack(side="right")
+
+        alias_row = tk.Frame(id_card, bg=BG_CARD)
+        alias_row.pack(fill="x", pady=(self._px(8), 0))
+
+        tk.Label(
+            alias_row,
+            text="Alias:",
+            bg=BG_CARD,
+            fg=FG_MUTED,
+            font=("Segoe UI", 8, "bold"),
+        ).pack(side="left", padx=(0, self._px(6)))
+
+        self._save_alias_btn = tk.Button(
+            alias_row,
+            text="Save Name",
+            command=self._on_save_alias,
+            bg=BTN_SECONDARY,
+            fg=FG_TEXT,
+            activebackground=BTN_SECONDARY_HOVER,
+            activeforeground=FG_TEXT,
+            relief="flat",
+            font=("Segoe UI", 8, "bold"),
+            padx=self._px(10),
+            pady=self._px(4),
+            cursor="hand2",
+        )
+        self._save_alias_btn.pack(side="right")
+
+        self._alias_var = tk.StringVar(value=self.config.effective_hostname)
+        self._alias_entry = tk.Entry(
+            alias_row,
+            textvariable=self._alias_var,
+            bg=BG_INPUT,
+            fg=FG_TEXT,
+            insertbackground=FG_TEXT,
+            relief="flat",
+            font=("Segoe UI", 9),
+            highlightthickness=1,
+            highlightbackground=BORDER_SUBTLE,
+            highlightcolor=ACCENT_BLUE,
+        )
+        self._alias_entry.pack(
+            side="left",
+            fill="x",
+            expand=True,
+            ipady=self._px(4),
+            padx=(0, self._px(6)),
+        )
+        self._alias_entry.bind("<Return>", lambda _e: self._on_save_alias())
 
         # Web Viewer Access card (Embedded Server LAN URL + 1-click browser launch)
         web_card = self._make_card(container)
@@ -819,6 +869,28 @@ class WebDeskHostGUI:
         self._copy_reset_after_id = self.root.after(
             1500,
             lambda: self._copy_btn.configure(text="Copy ID", bg=BTN_SECONDARY, fg=FG_TEXT),
+        )
+
+    def _on_save_alias(self) -> None:
+        cleaned = _sanitize_alias(self._alias_var.get())
+        self.config.device_alias = cleaned
+        self._alias_var.set(self.config.effective_hostname)
+        self.config.save()
+        if self._loop.is_running():
+            asyncio.run_coroutine_threadsafe(self.agent.refresh_registration(), self._loop)
+        self._save_alias_btn.configure(text="Saved!", bg=STATUS_GREEN, fg="#0b1220")
+        if self._alias_reset_after_id is not None:
+            try:
+                self.root.after_cancel(self._alias_reset_after_id)
+            except Exception:
+                pass
+        self._alias_reset_after_id = self.root.after(
+            1500,
+            lambda: self._save_alias_btn.configure(
+                text="Save Name",
+                bg=BTN_SECONDARY,
+                fg=FG_TEXT,
+            ),
         )
 
     def _get_display_viewer_url(self) -> str:

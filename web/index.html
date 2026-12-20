@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>WebDesk — Browser Remote Desktop</title>
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230f172a'/%3E%3Cpath d='M9 10h14a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H9a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2z' fill='none' stroke='%23ef4444' stroke-width='2.5'/%3E%3Cpath d='M13 16l4-3v6l-4-3z' fill='%23ef4444'/%3E%3C/svg%3E">
-  <link rel="stylesheet" href="./styles.css?v=9">
+  <link rel="stylesheet" href="./styles.css?v=10">
 </head>
 <body>
   <!-- =========================================================
@@ -269,9 +269,12 @@
       hidden
     >
       <div class="panel-header">
-        <div class="panel-identity">
+        <div id="panel-identity" class="panel-identity">
           <span class="live-dot" title="Connected" aria-hidden="true"></span>
-          <span id="session-desk-id" class="session-desk-id">000 000 000</span>
+          <div class="panel-identity-text">
+            <span id="session-host-alias" class="session-host-alias" hidden></span>
+            <span id="session-desk-id" class="session-desk-id">000 000 000</span>
+          </div>
         </div>
 
         <div id="telemetry-pill" class="telemetry-pill" title="Codec • Resolution • Frame Rate • Bitrate • Round-Trip Latency">
@@ -595,6 +598,6 @@
     <div id="session-toast" class="session-toast" role="status" aria-live="polite" hidden></div>
   </div>
 
-  <script type="module" src="./js/app.js?v=9"></script>
+  <script type="module" src="./js/app.js?v=10"></script>
 </body>
 </html>

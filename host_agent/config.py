@@ -9,6 +9,7 @@ import logging
 import os
 import re
 import secrets
+import socket
 from pathlib import Path
 from typing import Any
 
@@ -22,6 +23,16 @@ _SALT_BYTES = 16
 _DESK_ID_STRIP_RE = re.compile(r"[\s-]+")
 _DESK_ID_VALID_RE = re.compile(r"^[0-9]{9}$")
 _TOKEN_SECRET_RE = re.compile(r"^[0-9a-fA-F]{64}$")
+_ALIAS_CTRL_RE = re.compile(r"[\x00-\x1f\x7f]")
+_ALIAS_WS_RE = re.compile(r"\s+")
+MAX_ALIAS_LENGTH = 64
+
+
+def _sanitize_alias(raw: Any) -> str:
+    """Strip control characters, collapse whitespace, and clamp alias to 64 chars."""
+    text = _ALIAS_CTRL_RE.sub("", str(raw or ""))
+    text = _ALIAS_WS_RE.sub(" ", text).strip()
+    return text[:MAX_ALIAS_LENGTH].strip()
 
 
 def _is_valid_token_secret(raw: str) -> bool:
@@ -90,6 +101,7 @@ class HostConfig:
         *,
         auto_load: bool = True,
         desk_id: str | None = None,
+        device_alias: str = "",
         server_url: str = DEFAULT_SERVER_URL,
         password_enabled: bool = False,
         password_salt: str = "",
@@ -103,6 +115,7 @@ class HostConfig:
         self.desk_id = normalize_desk_id(desk_id) if desk_id is not None else generate_desk_id()
         if self.desk_id is None:
             raise ValueError(f"Invalid desk_id: {desk_id!r}")
+        self.device_alias = _sanitize_alias(device_alias)
         self.server_url = server_url or DEFAULT_SERVER_URL
         self.password_enabled = bool(password_enabled)
         self.password_salt = str(password_salt or "")
@@ -141,6 +154,11 @@ class HostConfig:
     def formatted_desk_id(self) -> str:
         """Return the Desk ID formatted as 'XXX XXX XXX'."""
         return format_desk_id(self.desk_id)
+
+    @property
+    def effective_hostname(self) -> str:
+        """Return the custom device alias if configured, otherwise the OS hostname."""
+        return self.device_alias or (socket.gethostname() or "").strip()[:MAX_ALIAS_LENGTH] or "Host"
 
     def _load_or_initialize(self) -> None:
         if not self.config_path.exists():
@@ -195,6 +213,7 @@ class HostConfig:
             self.token_secret = ""
             dirty = True
 
+        self.device_alias = _sanitize_alias(data.get("device_alias", ""))
         self.embedded_server_enabled = bool(data.get("embedded_server_enabled", True))
         self.embedded_server_port = self._sanitize_port(
             data.get("embedded_server_port", DEFAULT_EMBEDDED_SERVER_PORT)
@@ -208,6 +227,7 @@ class HostConfig:
         """Serialize configuration fields to a JSON-safe dictionary."""
         return {
             "desk_id": self.desk_id,
+            "device_alias": self.device_alias,
             "server_url": self.server_url,
             "password_enabled": self.password_enabled,
             "password_salt": self.password_salt,

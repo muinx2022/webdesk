@@ -537,3 +537,41 @@ class TestHighDPIGeometry:
                 gui._loop.close()
             gui = None
             gc.collect()
+
+    def test_device_alias_gui_save_and_high_dpi_layout(self, tmp_path: Path) -> None:
+        enable_dpi_awareness()
+        cfg_path = tmp_path / "host_config.json"
+        cfg = HostConfig.load(cfg_path)
+        gui = WebDeskHostGUI(
+            cfg,
+            enable_tray=False,
+            start_minimized=True,
+            run_embedded_server=False,
+        )
+        gui.root.withdraw()
+
+        try:
+            gui._show_window()
+            gui.root.update()
+            assert bool(gui._alias_entry.winfo_ismapped()) is True
+            assert bool(gui._save_alias_btn.winfo_ismapped()) is True
+            assert gui.root.winfo_height() >= gui.root.winfo_reqheight()
+            assert gui._save_alias_btn.winfo_rootx() + gui._save_alias_btn.winfo_width() <= (
+                gui.root.winfo_rootx() + gui.root.winfo_width()
+            )
+
+            gui._alias_var.set("  nuc   onyx  ")
+            gui._on_save_alias()
+            assert gui.config.device_alias == "nuc onyx"
+            assert gui._alias_var.get() == "nuc onyx"
+            assert gui._save_alias_btn.cget("text") == "Saved!"
+
+            reloaded = HostConfig.load(cfg_path)
+            assert reloaded.device_alias == "nuc onyx"
+            assert reloaded.effective_hostname == "nuc onyx"
+        finally:
+            gui._quit_app()
+            if not gui._loop.is_closed():
+                gui._loop.close()
+            gui = None
+            gc.collect()

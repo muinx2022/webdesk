@@ -138,6 +138,40 @@ class TestHostConfig:
         tok_direct = direct.issue_auth_token()
         assert tok_direct is not None and direct.verify_auth_token(tok_direct) is True
 
+    def test_device_alias_persistence_sanitization_and_effective_hostname(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        import socket
+
+        cfg_path = tmp_path / "alias_config.json"
+        cfg = HostConfig.load(cfg_path)
+        assert cfg.device_alias == ""
+        monkeypatch.setattr(socket, "gethostname", lambda: "OS-PC-123")
+        assert cfg.effective_hostname == "OS-PC-123"
+
+        cfg.device_alias = "  nuc   onyx \x00\n "
+        # Save via helper semantics / direct reload after init sanitization
+        cfg2 = HostConfig(config_path=cfg_path, auto_load=False, device_alias="  nuc   onyx \x00\n ")
+        assert cfg2.device_alias == "nuc onyx"
+        assert cfg2.effective_hostname == "nuc onyx"
+        cfg2.save()
+
+        reloaded = HostConfig.load(cfg_path)
+        assert reloaded.device_alias == "nuc onyx"
+        assert reloaded.effective_hostname == "nuc onyx"
+
+        # 64-character clamp on load
+        long_alias = "A" * 100
+        cfg3 = HostConfig(config_path=cfg_path, auto_load=False, device_alias=long_alias)
+        assert len(cfg3.device_alias) == 64
+        cfg3.save()
+        assert len(HostConfig.load(cfg_path).device_alias) == 64
+
+        # Empty alias falls back to OS hostname
+        cfg3.device_alias = ""
+        cfg3.save()
+        assert HostConfig.load(cfg_path).effective_hostname == "OS-PC-123"
+
 
 class TestCoordinateMapping:
     def test_single_monitor_1080p_and_clamping(self) -> None:

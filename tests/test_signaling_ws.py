@@ -1114,3 +1114,68 @@ def test_cloudflare_turn_fetch_caching_and_fallback(tmp_path: Path, monkeypatch)
         rf = client_fallback.get("/api/ice-config")
         assert rf.status_code == 200
         assert rf.json()["iceServers"] == [{"urls": "stun:stun.l.google.com:19302"}]
+
+
+def test_request_pending_host_name_and_query_hosts(tmp_path: Path) -> None:
+    with _make_client(tmp_path) as client:
+        with client.websocket_connect("/ws") as host, client.websocket_connect("/ws") as viewer:
+            host.send_json(
+                {
+                    "type": "register_host",
+                    "desk_id": "111222333",
+                    "hostname": "nuc onyx",
+                    "has_password": False,
+                }
+            )
+            assert host.receive_json()["ok"] is True
+
+            # request_pending returns current host_name
+            viewer.send_json(
+                {"type": "connect_request", "desk_id": "111222333", "viewer_name": "Web"}
+            )
+            pending1 = viewer.receive_json()
+            assert pending1["type"] == "request_pending"
+            assert pending1["host_name"] == "nuc onyx"
+            host.receive_json()
+            host.send_json(
+                {
+                    "type": "connect_response",
+                    "session_id": pending1["session_id"],
+                    "accepted": False,
+                    "reason": "declined_by_user",
+                }
+            )
+            viewer.receive_json()
+
+            # Updating alias via register_host updates host_name dynamically
+            host.send_json(
+                {
+                    "type": "register_host",
+                    "desk_id": "111222333",
+                    "hostname": "lap-home",
+                    "has_password": False,
+                }
+            )
+            assert host.receive_json()["ok"] is True
+
+            viewer.send_json(
+                {"type": "connect_request", "desk_id": "111 222 333", "viewer_name": "Web"}
+            )
+            pending2 = viewer.receive_json()
+            assert pending2["host_name"] == "lap-home"
+            host.receive_json()
+
+            # query_hosts returns online/offline status & enforces max 20 entries
+            desk_ids = ["111 222 333", "bad-id"] + [f"{900000000 + i}" for i in range(25)]
+            viewer.send_json({"type": "query_hosts", "desk_ids": desk_ids})
+            info = viewer.receive_json()
+            assert info["type"] == "hosts_info"
+            hosts = info["hosts"]
+            assert len(hosts) <= 20
+            assert hosts["111222333"] == {"online": True, "host_name": "lap-home"}
+            assert hosts["900000000"] == {"online": False, "host_name": ""}
+            assert "900000018" not in hosts
+
+            # Invalid desk_ids type returns invalid_message error
+            viewer.send_json({"type": "query_hosts", "desk_ids": "111222333"})
+            assert viewer.receive_json()["code"] == "invalid_message"

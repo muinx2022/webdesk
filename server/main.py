@@ -307,6 +307,34 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     )
                     continue
 
+                if msg_type == "query_hosts":
+                    raw_ids = msg.get("desk_ids")
+                    if not isinstance(raw_ids, list):
+                        await _send_safe(
+                            websocket,
+                            {
+                                "type": "error",
+                                "code": "invalid_message",
+                                "message": "desk_ids must be a list",
+                            },
+                        )
+                        continue
+                    hosts_map: dict[str, dict[str, Any]] = {}
+                    for item in raw_ids[:20]:
+                        norm = normalize_desk_id(str(item))
+                        if norm is None:
+                            continue
+                        host_entry = registry.get_host(norm)
+                        if host_entry is not None:
+                            hosts_map[norm] = {
+                                "online": True,
+                                "host_name": host_entry.hostname,
+                            }
+                        else:
+                            hosts_map[norm] = {"online": False, "host_name": ""}
+                    await _send_safe(websocket, {"type": "hosts_info", "hosts": hosts_map})
+                    continue
+
                 if msg_type == "connect_request":
                     raw_desk_id = msg.get("desk_id", "")
                     viewer_name = str(msg.get("viewer_name") or "Viewer")[:128]
@@ -333,14 +361,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                         )
                         continue
 
-                    await _send_safe(
-                        websocket,
-                        {
-                            "type": "request_pending",
-                            "session_id": session.session_id,
-                            "desk_id": session.desk_id,
-                        },
-                    )
+                    host_entry = registry.get_host(session.desk_id)
+                    pending_payload: dict[str, Any] = {
+                        "type": "request_pending",
+                        "session_id": session.session_id,
+                        "desk_id": session.desk_id,
+                    }
+                    if host_entry is not None and host_entry.hostname:
+                        pending_payload["host_name"] = host_entry.hostname
+                    await _send_safe(websocket, pending_payload)
 
                     incoming_payload: dict[str, Any] = {
                         "type": "incoming_request",

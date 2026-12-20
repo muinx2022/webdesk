@@ -4,9 +4,9 @@
  * WebRTC PeerConnection, Pixel-Accurate InputCapture, and Floating Session Toolbar.
  */
 
-import { SignalingClient } from './signaling.js?v=9';
-import { WebRTCClient } from './webrtc.js?v=9';
-import { InputCapture } from './input-capture.js?v=9';
+import { SignalingClient } from './signaling.js?v=10';
+import { WebRTCClient } from './webrtc.js?v=10';
+import { InputCapture } from './input-capture.js?v=10';
 
 const STORAGE_VIEWER_NAME = 'webdesk_viewer_name';
 const STORAGE_RECENT_DESKS = 'webdesk_recent_desks';
@@ -78,6 +78,14 @@ function saveViewerName(name) {
   }
 }
 
+const DEFAULT_DESK_ID_HINT = '9 digits, automatically formatted as XXX XXX XXX';
+const DEFAULT_DOCUMENT_TITLE = 'WebDesk — Browser Remote Desktop';
+const HOSTS_POLL_INTERVAL_MS = 15000;
+
+function sanitizeAlias(raw) {
+  return String(raw || '').replace(/[\x00-\x1f\x7f]+/g, ' ').trim().slice(0, 64);
+}
+
 function normalizeAuthToken(raw) {
   if (typeof raw !== 'string') return null;
   const trimmed = raw.trim();
@@ -100,6 +108,14 @@ function loadRecentDesks() {
         const token = normalizeAuthToken(item.authToken);
         if (token) {
           entry.authToken = token;
+        }
+        const alias = sanitizeAlias(item.alias);
+        if (alias) {
+          entry.alias = alias;
+        }
+        const hostName = sanitizeAlias(item.hostName);
+        if (hostName) {
+          entry.hostName = hostName;
         }
         return entry;
       })
@@ -182,6 +198,11 @@ class WebDeskApp {
     this._usedSavedTokenForAttempt = false;
     this._typedPasswordForAttempt = false;
     this._shouldRememberAuth = true;
+    this._hostOnlineMap = new Map();
+    this._editingAliasDeskId = null;
+    this._pendingHostName = '';
+    this._activeHostDisplayName = '';
+    this._hostsPollTimer = null;
 
     this._stickerRatio = { x: 0.96, y: 0.04 };
     this._stickerDrag = null;
@@ -235,6 +256,7 @@ class WebDeskApp {
     this.serverStatusText = document.getElementById('server-status-text');
     this.connectForm = document.getElementById('connect-form');
     this.deskIdInput = document.getElementById('desk-id-input');
+    this.deskIdHint = document.getElementById('desk-id-hint');
     this.clearDeskIdBtn = document.getElementById('clear-desk-id-btn');
     this.viewerNameInput = document.getElementById('viewer-name-input');
     this.passwordToggleBtn = document.getElementById('password-toggle-btn');
@@ -269,6 +291,8 @@ class WebDeskApp {
     this.sessionPanel = document.getElementById('session-panel');
     this.toolbarPinBtn = document.getElementById('toolbar-pin-btn');
     this.panelCloseBtn = document.getElementById('panel-close-btn');
+    this.panelIdentityEl = document.getElementById('panel-identity');
+    this.sessionHostAliasEl = document.getElementById('session-host-alias');
     this.sessionDeskIdEl = document.getElementById('session-desk-id');
     this.telemetryPill = document.getElementById('telemetry-pill');
     this.telemetryTextEl = document.getElementById('telemetry-text');
@@ -341,6 +365,15 @@ class WebDeskApp {
     this.signaling.connect().catch(() => {
       // Status pill reflects disconnected/reconnecting state automatically
     });
+
+    if (this._hostsPollTimer !== null) {
+      clearInterval(this._hostsPollTimer);
+    }
+    this._hostsPollTimer = setInterval(() => {
+      if (this.phase === 'lobby' && this.signaling.isConnected && this.recentDesks.length > 0) {
+        this._refreshRecentHostsInfo();
+      }
+    }, HOSTS_POLL_INTERVAL_MS);
   }
 
   _bindUIEvents() {
@@ -441,6 +474,8 @@ class WebDeskApp {
     // Clear recent desks
     this.clearRecentBtn.addEventListener('click', () => {
       this.recentDesks = [];
+      this._editingAliasDeskId = null;
+      this._hostOnlineMap.clear();
       saveRecentDesks(this.recentDesks);
       this._renderRecentDesks();
       this._updateSavedTokenUI();
@@ -737,6 +772,12 @@ class WebDeskApp {
       this._updateServerStatusUI(state);
     };
 
+    this.signaling.onOpen = () => {
+      if (this.phase === 'lobby' && this.recentDesks.length > 0) {
+        this._refreshRecentHostsInfo();
+      }
+    };
+
     this.signaling.onClose = () => {
       if (this.phase === 'requesting' || this.phase === 'waiting_consent') {
         this._resetToLobby('Mất kết nối tới máy chủ signaling. Vui lòng thử lại.');
@@ -750,6 +791,33 @@ class WebDeskApp {
 
   async _handleSignalingMessage(msg) {
     switch (msg.type) {
+      case 'hosts_info': {
+        const hosts = msg.hosts;
+        if (!hosts || typeof hosts !== 'object') break;
+        let storageChanged = false;
+        for (const [rawId, info] of Object.entries(hosts)) {
+          const cleanId = stripNonDigits(rawId);
+          if (cleanId.length !== 9 || !info || typeof info !== 'object') continue;
+          this._hostOnlineMap.set(cleanId, Boolean(info.online));
+          const hostName = sanitizeAlias(info.host_name);
+          if (hostName) {
+            const entry = this.recentDesks.find((item) => item.id === cleanId);
+            if (entry && entry.hostName !== hostName) {
+              entry.hostName = hostName;
+              storageChanged = true;
+            }
+          }
+        }
+        if (storageChanged) {
+          saveRecentDesks(this.recentDesks);
+        }
+        if (!this._editingAliasDeskId) {
+          this._renderRecentDesks();
+          this._updateSavedTokenUI();
+        }
+        break;
+      }
+
       case 'request_pending': {
         if (this.phase === 'lobby') {
           // User already cancelled before request_pending arrived
@@ -760,6 +828,24 @@ class WebDeskApp {
         }
         this.sessionId = msg.session_id || null;
         this.phase = 'waiting_consent';
+        if (typeof msg.host_name === 'string' && msg.host_name.trim()) {
+          this._pendingHostName = sanitizeAlias(msg.host_name);
+          if (this.targetDeskId && this._pendingHostName) {
+            this._updateRecentDeskHostName(this.targetDeskId, this._pendingHostName);
+          }
+        }
+        if (this.targetDeskId && !this.waitingOverlay.hidden) {
+          const displayName =
+            this._getDeskDisplayName(this.targetDeskId) || this._pendingHostName;
+          const hostLabel = displayName
+            ? `${displayName} (${formatDeskId(this.targetDeskId)})`
+            : formatDeskId(this.targetDeskId);
+          if (this._typedPasswordForAttempt || this._usedSavedTokenForAttempt) {
+            this.waitingTitle.textContent = `Đang kết nối tự động tới ${hostLabel}...`;
+          } else {
+            this.waitingTitle.textContent = `Waiting for ${hostLabel} to accept...`;
+          }
+        }
         break;
       }
 
@@ -819,8 +905,14 @@ class WebDeskApp {
           } else {
             nextToken = incomingToken || existingToken;
           }
-          this._recordRecentDesk(this.targetDeskId, nextToken);
+          this._recordRecentDesk(this.targetDeskId, nextToken, this._pendingHostName);
           this._updateSavedTokenUI();
+          const label = this._getDeskDisplayName(this.targetDeskId);
+          this._activeHostDisplayName = label;
+          this._updateSessionIdentityUI(this.targetDeskId, label);
+          document.title = label
+            ? `${label} — WebDesk`
+            : `${formatDeskId(this.targetDeskId)} — WebDesk`;
         }
         await this._startWebRTCSession();
         break;
@@ -932,13 +1024,19 @@ class WebDeskApp {
     this.phase = 'requesting';
     this.sessionId = null;
     this.targetDeskId = deskId;
+    this._pendingHostName = '';
+    this._activeHostDisplayName = '';
     this.connectBtn.disabled = true;
 
+    const knownName = this._getDeskDisplayName(deskId);
+    const waitingHostLabel = knownName
+      ? `${knownName} (${formatDeskId(deskId)})`
+      : formatDeskId(deskId);
     if (typedPassword || savedAuthToken) {
-      this.waitingTitle.textContent = `Đang kết nối tự động tới ${formatDeskId(deskId)}...`;
+      this.waitingTitle.textContent = `Đang kết nối tự động tới ${waitingHostLabel}...`;
       this.waitingSubtitle.textContent = 'Đang xác thực mật khẩu Unattended Access...';
     } else {
-      this.waitingTitle.textContent = `Waiting for Host ${formatDeskId(deskId)} to accept...`;
+      this.waitingTitle.textContent = `Waiting for Host ${waitingHostLabel} to accept...`;
       this.waitingSubtitle.textContent =
         'Please accept the connection prompt on the remote computer.';
     }
@@ -985,7 +1083,7 @@ class WebDeskApp {
     this.lobbyView.hidden = true;
     this.sessionView.hidden = false;
 
-    this.sessionDeskIdEl.textContent = formatDeskId(this.targetDeskId || '');
+    this._updateSessionIdentityUI(this.targetDeskId || '', this._activeHostDisplayName);
     this._telemetry = {
       width: null,
       height: null,
@@ -1191,7 +1289,11 @@ class WebDeskApp {
     this.targetDeskId = null;
     this._usedSavedTokenForAttempt = false;
     this._typedPasswordForAttempt = false;
+    this._pendingHostName = '';
+    this._activeHostDisplayName = '';
     this._pendingQualityPreset = null;
+    document.title = DEFAULT_DOCUMENT_TITLE;
+    this._updateSessionIdentityUI('', '');
     this._telemetry = {
       width: null,
       height: null,
@@ -1232,6 +1334,10 @@ class WebDeskApp {
     if (alertMessage) {
       this._showLobbyAlert(alertMessage, alertKind);
     }
+
+    if (this.signaling.isConnected && this.recentDesks.length > 0) {
+      this._refreshRecentHostsInfo();
+    }
   }
 
   // ---- UI Rendering Helpers ----
@@ -1266,6 +1372,78 @@ class WebDeskApp {
     return (entry && normalizeAuthToken(entry.authToken)) || null;
   }
 
+  _getDeskDisplayName(deskId) {
+    const cleanId = stripNonDigits(deskId);
+    if (cleanId.length !== 9) return '';
+    const entry = this.recentDesks.find((item) => item.id === cleanId);
+    if (!entry) return '';
+    return sanitizeAlias(entry.alias) || sanitizeAlias(entry.hostName) || '';
+  }
+
+  _updateSessionIdentityUI(deskId, label) {
+    if (this.sessionDeskIdEl) {
+      this.sessionDeskIdEl.textContent = formatDeskId(deskId || '');
+    }
+    const cleanLabel = sanitizeAlias(label);
+    if (this.sessionHostAliasEl) {
+      this.sessionHostAliasEl.textContent = cleanLabel;
+      this.sessionHostAliasEl.hidden = !cleanLabel;
+    }
+    if (this.panelIdentityEl) {
+      this.panelIdentityEl.classList.toggle('has-alias', Boolean(cleanLabel));
+    }
+  }
+
+  _refreshRecentHostsInfo() {
+    if (!this.signaling || !this.signaling.isConnected || this.recentDesks.length === 0) return;
+    this.signaling.sendQueryHosts(this.recentDesks.map((d) => d.id));
+  }
+
+  _setRecentDeskAlias(deskId, rawAlias) {
+    const cleanId = stripNonDigits(deskId);
+    if (cleanId.length !== 9) return;
+    const sanitized = sanitizeAlias(rawAlias);
+    let found = false;
+    this.recentDesks = this.recentDesks.map((item) => {
+      if (item.id !== cleanId) return item;
+      found = true;
+      const next = { id: item.id, lastUsed: item.lastUsed };
+      if (item.authToken) next.authToken = item.authToken;
+      if (sanitized) next.alias = sanitized;
+      if (item.hostName) next.hostName = item.hostName;
+      return next;
+    });
+    this._editingAliasDeskId = null;
+    if (found) {
+      saveRecentDesks(this.recentDesks);
+    }
+    this._renderRecentDesks();
+    this._updateSavedTokenUI();
+  }
+
+  _updateRecentDeskHostName(deskId, rawHostName) {
+    const cleanId = stripNonDigits(deskId);
+    const sanitized = sanitizeAlias(rawHostName);
+    if (cleanId.length !== 9 || !sanitized) return;
+    let changed = false;
+    this.recentDesks = this.recentDesks.map((item) => {
+      if (item.id !== cleanId) return item;
+      if (item.hostName === sanitized) return item;
+      changed = true;
+      const next = { id: item.id, lastUsed: item.lastUsed, hostName: sanitized };
+      if (item.authToken) next.authToken = item.authToken;
+      if (item.alias) next.alias = item.alias;
+      return next;
+    });
+    if (changed) {
+      saveRecentDesks(this.recentDesks);
+      if (!this._editingAliasDeskId) {
+        this._renderRecentDesks();
+      }
+      this._updateSavedTokenUI();
+    }
+  }
+
   _clearSavedAuthToken(deskId) {
     const cleanId = stripNonDigits(deskId);
     if (cleanId.length !== 9) return;
@@ -1273,7 +1451,10 @@ class WebDeskApp {
     this.recentDesks = this.recentDesks.map((item) => {
       if (item.id === cleanId && item.authToken) {
         changed = true;
-        return { id: item.id, lastUsed: item.lastUsed };
+        const next = { id: item.id, lastUsed: item.lastUsed };
+        if (item.alias) next.alias = item.alias;
+        if (item.hostName) next.hostName = item.hostName;
+        return next;
       }
       return item;
     });
@@ -1297,6 +1478,16 @@ class WebDeskApp {
       this.passwordInput.placeholder = hasSavedToken
         ? 'Đã lưu mật khẩu tự động (nhập mới nếu muốn đổi)'
         : 'Enter unattended access password';
+    }
+    if (this.deskIdHint) {
+      const displayName = cleanId.length === 9 ? this._getDeskDisplayName(cleanId) : '';
+      if (displayName) {
+        this.deskIdHint.textContent = `🖥 Máy đích: ${displayName}`;
+        this.deskIdHint.classList.add('has-alias');
+      } else {
+        this.deskIdHint.textContent = DEFAULT_DESK_ID_HINT;
+        this.deskIdHint.classList.remove('has-alias');
+      }
     }
   }
 
@@ -3175,16 +3366,25 @@ class WebDeskApp {
     }, 2000);
   }
 
-  _recordRecentDesk(deskId, authToken = undefined) {
+  _recordRecentDesk(deskId, authToken = undefined, hostName = undefined) {
     const existing = this.recentDesks.find((item) => item.id === deskId);
     const resolvedToken =
       authToken === undefined
         ? normalizeAuthToken(existing && existing.authToken)
         : normalizeAuthToken(authToken);
+    const resolvedAlias = sanitizeAlias(existing && existing.alias);
+    const incomingHostName = sanitizeAlias(hostName);
+    const resolvedHostName = incomingHostName || sanitizeAlias(existing && existing.hostName);
     const filtered = this.recentDesks.filter((item) => item.id !== deskId);
     const nextEntry = { id: deskId, lastUsed: Date.now() };
     if (resolvedToken) {
       nextEntry.authToken = resolvedToken;
+    }
+    if (resolvedAlias) {
+      nextEntry.alias = resolvedAlias;
+    }
+    if (resolvedHostName) {
+      nextEntry.hostName = resolvedHostName;
     }
     filtered.unshift(nextEntry);
     this.recentDesks = filtered.slice(0, MAX_RECENT_DESKS);
@@ -3193,6 +3393,10 @@ class WebDeskApp {
   }
 
   _removeRecentDesk(deskId) {
+    if (this._editingAliasDeskId === deskId) {
+      this._editingAliasDeskId = null;
+    }
+    this._hostOnlineMap.delete(deskId);
     this.recentDesks = this.recentDesks.filter((item) => item.id !== deskId);
     saveRecentDesks(this.recentDesks);
     this._renderRecentDesks();
@@ -3209,15 +3413,99 @@ class WebDeskApp {
     this.recentDesksList.textContent = '';
 
     for (const entry of this.recentDesks) {
-      const card = document.createElement('div');
-      card.className = 'recent-item';
-      card.setAttribute('role', 'listitem');
-      card.tabIndex = 0;
-      card.title = `Connect to ${formatDeskId(entry.id)}`;
+      const isEditing = this._editingAliasDeskId === entry.id;
+      const displayName = sanitizeAlias(entry.alias) || sanitizeAlias(entry.hostName) || '';
+      const hasName = Boolean(displayName);
+      const isOnline = this._hostOnlineMap.get(entry.id) === true;
 
-      const idSpan = document.createElement('div');
-      idSpan.className = 'recent-item-id';
-      idSpan.textContent = formatDeskId(entry.id);
+      const card = document.createElement('div');
+      card.className = isEditing ? 'recent-item is-editing' : 'recent-item';
+      card.setAttribute('role', 'listitem');
+      card.tabIndex = isEditing ? -1 : 0;
+      card.title = hasName
+        ? `Connect to ${displayName} (${formatDeskId(entry.id)})`
+        : `Connect to ${formatDeskId(entry.id)}`;
+
+      if (isEditing) {
+        const form = document.createElement('div');
+        form.className = 'recent-alias-form';
+        const stop = (event) => event.stopPropagation();
+        form.addEventListener('click', stop);
+        form.addEventListener('mousedown', stop);
+
+        const input = document.createElement('input');
+        input.type = 'text';
+        input.className = 'recent-alias-input';
+        input.maxLength = 64;
+        input.placeholder = 'Ví dụ: nuc onyx, lap...';
+        input.value = entry.alias || entry.hostName || '';
+        input.setAttribute('aria-label', `Tên gợi nhớ cho ${formatDeskId(entry.id)}`);
+
+        input.addEventListener('keydown', (event) => {
+          event.stopPropagation();
+          if (event.key === 'Enter') {
+            event.preventDefault();
+            this._setRecentDeskAlias(entry.id, input.value);
+          } else if (event.key === 'Escape') {
+            event.preventDefault();
+            this._editingAliasDeskId = null;
+            this._renderRecentDesks();
+          }
+        });
+
+        const btns = document.createElement('div');
+        btns.className = 'recent-alias-btns';
+
+        const saveBtn = document.createElement('button');
+        saveBtn.type = 'button';
+        saveBtn.className = 'recent-alias-save-btn';
+        saveBtn.textContent = 'Lưu';
+        saveBtn.addEventListener('click', (event) => {
+          event.stopPropagation();
+          this._setRecentDeskAlias(entry.id, input.value);
+        });
+
+        const cancelBtn = document.createElement('button');
+        cancelBtn.type = 'button';
+        cancelBtn.className = 'recent-alias-cancel-btn';
+        cancelBtn.textContent = 'Hủy';
+        cancelBtn.addEventListener('click', (event) => {
+          event.stopPropagation();
+          this._editingAliasDeskId = null;
+          this._renderRecentDesks();
+        });
+
+        btns.append(saveBtn, cancelBtn);
+        form.append(input, btns);
+
+        const subId = document.createElement('div');
+        subId.className = 'recent-item-subid';
+        subId.textContent = formatDeskId(entry.id);
+
+        card.append(form, subId);
+        this.recentDesksList.appendChild(card);
+        input.focus();
+        input.select();
+        continue;
+      }
+
+      const titleRow = document.createElement('div');
+      titleRow.className = 'recent-item-title';
+
+      const statusDot = document.createElement('span');
+      statusDot.className = isOnline
+        ? 'recent-status-dot is-online'
+        : 'recent-status-dot is-offline';
+      statusDot.title = isOnline ? 'Trực tuyến (Online)' : 'Ngoại tuyến (Offline)';
+      statusDot.setAttribute('aria-label', isOnline ? 'Online' : 'Offline');
+
+      const titleText = document.createElement('span');
+      titleText.className = hasName
+        ? 'recent-item-title-text'
+        : 'recent-item-title-text is-mono';
+      titleText.textContent = hasName ? displayName : formatDeskId(entry.id);
+
+      titleRow.append(statusDot, titleText);
 
       const metaSpan = document.createElement('div');
       metaSpan.className = 'recent-item-meta';
@@ -3232,6 +3520,21 @@ class WebDeskApp {
         metaSpan.appendChild(authBadge);
       }
 
+      const actions = document.createElement('div');
+      actions.className = 'recent-actions';
+
+      const editBtn = document.createElement('button');
+      editBtn.type = 'button';
+      editBtn.className = 'recent-edit-btn';
+      editBtn.title = 'Đổi tên gợi nhớ (Alias)';
+      editBtn.setAttribute('aria-label', `Đổi tên gợi nhớ cho ${formatDeskId(entry.id)}`);
+      editBtn.textContent = '✎';
+      editBtn.addEventListener('click', (event) => {
+        event.stopPropagation();
+        this._editingAliasDeskId = entry.id;
+        this._renderRecentDesks();
+      });
+
       const removeBtn = document.createElement('button');
       removeBtn.type = 'button';
       removeBtn.className = 'recent-remove-btn';
@@ -3239,11 +3542,12 @@ class WebDeskApp {
       removeBtn.title = 'Remove';
       removeBtn.innerHTML =
         '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>';
-
       removeBtn.addEventListener('click', (event) => {
         event.stopPropagation();
         this._removeRecentDesk(entry.id);
       });
+
+      actions.append(editBtn, removeBtn);
 
       const activate = () => {
         const prevDeskId = stripNonDigits(this.deskIdInput.value);
@@ -3265,7 +3569,14 @@ class WebDeskApp {
         }
       });
 
-      card.append(idSpan, metaSpan, removeBtn);
+      if (hasName) {
+        const subId = document.createElement('div');
+        subId.className = 'recent-item-subid';
+        subId.textContent = formatDeskId(entry.id);
+        card.append(titleRow, subId, metaSpan, actions);
+      } else {
+        card.append(titleRow, metaSpan, actions);
+      }
       this.recentDesksList.appendChild(card);
     }
   }

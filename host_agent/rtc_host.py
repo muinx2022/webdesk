@@ -194,7 +194,13 @@ def fetch_ice_servers(server_url: str, timeout: float = 4.0) -> list[RTCIceServe
     """Synchronously fetch ICE server configuration from the signaling server."""
     url = derive_ice_config_url(server_url)
     try:
-        req = urllib.request.Request(url, headers={"Accept": "application/json"})
+        req = urllib.request.Request(
+            url,
+            headers={
+                "Accept": "application/json",
+                "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) WebDeskHost/1.0",
+            },
+        )
         with urllib.request.urlopen(req, timeout=timeout) as resp:
             if resp.status != 200:
                 raise RuntimeError(f"Unexpected status {resp.status} from {url}")
@@ -740,7 +746,7 @@ class RTCHostAgent:
             {
                 "type": "register_host",
                 "desk_id": self.config.desk_id,
-                "hostname": socket.gethostname(),
+                "hostname": self.config.effective_hostname,
                 "has_password": bool(self.config.password_enabled),
             }
         )
