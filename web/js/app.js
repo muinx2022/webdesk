@@ -4,9 +4,9 @@
  * WebRTC PeerConnection, Pixel-Accurate InputCapture, and Floating Session Toolbar.
  */
 
-import { SignalingClient } from './signaling.js?v=10';
-import { WebRTCClient } from './webrtc.js?v=10';
-import { InputCapture } from './input-capture.js?v=10';
+import { SignalingClient } from './signaling.js?v=11';
+import { WebRTCClient } from './webrtc.js?v=11';
+import { InputCapture } from './input-capture.js?v=11';
 
 const STORAGE_VIEWER_NAME = 'webdesk_viewer_name';
 const STORAGE_RECENT_DESKS = 'webdesk_recent_desks';
@@ -207,6 +207,8 @@ class WebDeskApp {
     this._stickerRatio = { x: 0.96, y: 0.04 };
     this._stickerDrag = null;
     this._viewportRafId = null;
+    this._lastStageViewport = { left: null, top: null, width: null, height: null };
+    this._orientationTimer = null;
     this._dprMediaQuery = null;
     this._onDprChange = null;
 
@@ -1083,6 +1085,15 @@ class WebDeskApp {
     this.lobbyView.hidden = true;
     this.sessionView.hidden = false;
 
+    if (document.activeElement instanceof HTMLElement) {
+      document.activeElement.blur();
+    }
+    if (typeof window.scrollTo === 'function') {
+      window.scrollTo(0, 0);
+    }
+    document.documentElement.classList.add('in-session');
+    this._lastStageViewport = { left: null, top: null, width: null, height: null };
+
     this._updateSessionIdentityUI(this.targetDeskId || '', this._activeHostDisplayName);
     this._telemetry = {
       width: null,
@@ -1244,6 +1255,7 @@ class WebDeskApp {
       viewportController: {
         canPinchZoom: () => true,
         isZoomed: () => this.viewMode === 'fit' && this.zoomScale > 1.001,
+        isFitMode: () => this.viewMode === 'fit',
         getZoomScale: () => this.zoomScale,
         pinchStep: (sf, mx, my, dx, dy) => this.pinchStep(sf, mx, my, dx, dy),
         endPinch: () => this.endPinch(),
@@ -1306,6 +1318,17 @@ class WebDeskApp {
     this.resetZoom(true);
     this.videoStage.scrollLeft = 0;
     this.videoStage.scrollTop = 0;
+    this.videoStage.style.left = '';
+    this.videoStage.style.top = '';
+    this.videoStage.style.width = '';
+    this.videoStage.style.height = '';
+    if (this.streamLoadingOverlay) {
+      this.streamLoadingOverlay.style.left = '';
+      this.streamLoadingOverlay.style.top = '';
+      this.streamLoadingOverlay.style.width = '';
+      this.streamLoadingOverlay.style.height = '';
+    }
+    this._lastStageViewport = { left: null, top: null, width: null, height: null };
     this.remoteVideo.style.width = '';
     this.remoteVideo.style.height = '';
     this.remoteVideo.style.transform = '';
@@ -1320,11 +1343,16 @@ class WebDeskApp {
       clearTimeout(this._toastTimer);
       this._toastTimer = null;
     }
+    if (this._orientationTimer !== null) {
+      clearTimeout(this._orientationTimer);
+      this._orientationTimer = null;
+    }
     if (this._viewportRafId !== null) {
       cancelAnimationFrame(this._viewportRafId);
       this._viewportRafId = null;
     }
 
+    document.documentElement.classList.remove('in-session');
     this.waitingOverlay.hidden = true;
     this.streamLoadingOverlay.hidden = true;
     this.sessionView.hidden = true;
@@ -1538,9 +1566,18 @@ class WebDeskApp {
     }
   }
 
+  _getStageDimensions() {
+    const cw = this.videoStage.clientWidth;
+    const ch = this.videoStage.clientHeight;
+    if (cw > 0 && ch > 0) {
+      return { width: cw, height: ch };
+    }
+    const vv = this._getVisualViewportMetrics();
+    return { width: vv.width, height: vv.height };
+  }
+
   _getBaseFitDimensions() {
-    const stageW = this.videoStage.clientWidth || window.innerWidth;
-    const stageH = this.videoStage.clientHeight || window.innerHeight;
+    const { width: stageW, height: stageH } = this._getStageDimensions();
     const vw = this.remoteVideo.videoWidth;
     const vh = this.remoteVideo.videoHeight;
     if (!vw || !vh || stageW <= 0 || stageH <= 0) {
@@ -1560,10 +1597,29 @@ class WebDeskApp {
       return { scale: 1, panX: 0, panY: 0 };
     }
     const { width: baseW, height: baseH } = this._getBaseFitDimensions();
-    const stageW = this.videoStage.clientWidth || baseW;
-    const stageH = this.videoStage.clientHeight || baseH;
-    const maxPanX = Math.max(0, (baseW * scale - stageW) / 2);
-    const maxPanY = Math.max(0, (baseH * scale - stageH) / 2);
+    const { width: stageW, height: stageH } = this._getStageDimensions();
+    const scaledW = baseW * scale;
+    const scaledH = baseH * scale;
+    const ramp = Math.min(1, Math.max(0, (scale - 1) / 0.5));
+    const padX = Math.min(140, stageW * 0.3) * ramp;
+    let padY = Math.min(160, stageH * 0.28) * ramp;
+    if (this.textInputBar && !this.textInputBar.hidden) {
+      const vv = this._getVisualViewportMetrics();
+      const barH = (this.textInputBar.offsetHeight || 96) / (vv.scale || 1);
+      padY = Math.max(padY, Math.min(stageH * 0.48, barH + 28) * ramp);
+    }
+    const rawMaxPanX = Math.max(
+      (scaledW - stageW) / 2 + padX,
+      (scaledW - baseW) / 2 + padX * 0.5,
+    );
+    const rawMaxPanY = Math.max(
+      (scaledH - stageH) / 2 + padY,
+      (scaledH - baseH) / 2 + padY * 0.5,
+    );
+    const capPanX = Math.max(0, scaledW / 2);
+    const capPanY = Math.max(0, scaledH / 2);
+    const maxPanX = Math.max(0, Math.min(capPanX, rawMaxPanX));
+    const maxPanY = Math.max(0, Math.min(capPanY, rawMaxPanY));
     return {
       scale,
       panX: Math.min(maxPanX, Math.max(-maxPanX, panX)),
@@ -1571,7 +1627,7 @@ class WebDeskApp {
     };
   }
 
-  _updateZoomUI() {
+  _updateZoomUI(fromViewportLayout = false) {
     const pct = Math.round(this.zoomScale * 100);
     const isZoomed = this.viewMode === 'fit' && this.zoomScale > 1.001;
     if (this.zoomOutBtn) {
@@ -1588,13 +1644,13 @@ class WebDeskApp {
       const wasHidden = this.zoomIndicatorBtn.hidden;
       this.zoomIndicatorBtn.textContent = `${pct}% · Reset`;
       this.zoomIndicatorBtn.hidden = !isZoomed;
-      if (wasHidden && isZoomed && !this.sessionView.hidden) {
+      if (!fromViewportLayout && wasHidden && isZoomed && !this.sessionView.hidden) {
         this._layoutVisualViewport();
       }
     }
   }
 
-  _applyVideoLayout() {
+  _applyVideoLayout(fromViewportLayout = false) {
     if (this.viewMode === 'native') {
       this.zoomScale = 1;
       this.panX = 0;
@@ -1624,7 +1680,7 @@ class WebDeskApp {
           ? `translate3d(${this.panX}px, ${this.panY}px, 0) scale(${this.zoomScale})`
           : '';
     }
-    this._updateZoomUI();
+    this._updateZoomUI(fromViewportLayout);
   }
 
   _setZoomAndPan(nextScale, nextPanX, nextPanY, snapNearOne = false) {
@@ -1834,12 +1890,51 @@ class WebDeskApp {
       }
       this._scheduleViewportLayout();
     };
+    const onOrientationChange = () => {
+      this._scheduleViewportLayout();
+      if (this._orientationTimer !== null) {
+        clearTimeout(this._orientationTimer);
+      }
+      this._orientationTimer = setTimeout(() => {
+        this._orientationTimer = null;
+        if (!this.sessionView.hidden) {
+          this._layoutVisualViewport();
+        }
+      }, 140);
+    };
     if (window.visualViewport) {
       window.visualViewport.addEventListener('resize', onViewportChange);
       window.visualViewport.addEventListener('scroll', onViewportChange);
     }
     window.addEventListener('resize', onWindowResize);
+    window.addEventListener('orientationchange', onOrientationChange);
     this.videoStage.addEventListener('scroll', onViewportChange, { passive: true });
+    if (this.sessionView) {
+      const preventBrowserGesture = (event) => {
+        event.preventDefault();
+      };
+      this.sessionView.addEventListener('gesturestart', preventBrowserGesture, {
+        passive: false,
+        capture: true,
+      });
+      this.sessionView.addEventListener('gesturechange', preventBrowserGesture, {
+        passive: false,
+        capture: true,
+      });
+      this.sessionView.addEventListener('gestureend', preventBrowserGesture, {
+        passive: false,
+        capture: true,
+      });
+      this.sessionView.addEventListener(
+        'touchmove',
+        (event) => {
+          if (!this.sessionView.hidden && event.touches && event.touches.length >= 2) {
+            event.preventDefault();
+          }
+        },
+        { passive: false, capture: true },
+      );
+    }
 
     const watchDpr = () => {
       if (this._dprMediaQuery && this._onDprChange) {
@@ -1890,9 +1985,48 @@ class WebDeskApp {
     return { inv, sw, sh, minX, maxX, minY, maxY };
   }
 
+  _syncVideoStageViewport(vv) {
+    const prev = this._lastStageViewport;
+    const posChanged =
+      prev.left === null ||
+      prev.top === null ||
+      Math.abs(vv.offsetLeft - prev.left) > 0.25 ||
+      Math.abs(vv.offsetTop - prev.top) > 0.25;
+    const sizeChanged =
+      prev.width === null ||
+      prev.height === null ||
+      Math.abs(vv.width - prev.width) > 0.25 ||
+      Math.abs(vv.height - prev.height) > 0.25;
+
+    if (posChanged || sizeChanged) {
+      this.videoStage.style.left = `${vv.offsetLeft}px`;
+      this.videoStage.style.top = `${vv.offsetTop}px`;
+      this.videoStage.style.width = `${vv.width}px`;
+      this.videoStage.style.height = `${vv.height}px`;
+      this._lastStageViewport = {
+        left: vv.offsetLeft,
+        top: vv.offsetTop,
+        width: vv.width,
+        height: vv.height,
+      };
+    }
+
+    if (this.streamLoadingOverlay && !this.streamLoadingOverlay.hidden) {
+      this.streamLoadingOverlay.style.left = `${vv.offsetLeft}px`;
+      this.streamLoadingOverlay.style.top = `${vv.offsetTop}px`;
+      this.streamLoadingOverlay.style.width = `${vv.width}px`;
+      this.streamLoadingOverlay.style.height = `${vv.height}px`;
+    }
+
+    if (sizeChanged) {
+      this._applyVideoLayout(true);
+    }
+  }
+
   _layoutVisualViewport() {
     if (this.sessionView.hidden) return;
     const vv = this._getVisualViewportMetrics();
+    this._syncVideoStageViewport(vv);
     const { inv, sw, sh, minX, maxX, minY, maxY } = this._getStickerBounds(vv);
 
     const stickerX = minX + (maxX - minX) * this._stickerRatio.x;

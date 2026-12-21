@@ -144,7 +144,7 @@ export class InputCapture {
    * @param {HTMLVideoElement} options.videoEl
    * @param {(payload: Record<string, any>) => void} options.sendControl
    * @param {boolean} [options.enabled=true]
-   * @param {{ canPinchZoom: () => boolean, isZoomed: () => boolean, getZoomScale?: () => number, pinchStep: (scaleFactor: number, midClientX: number, midClientY: number, dMidX: number, dMidY: number) => void, endPinch?: () => void, panBy: (dx: number, dy: number) => void } | null} [options.viewportController=null]
+   * @param {{ canPinchZoom: () => boolean, isZoomed: () => boolean, isFitMode?: () => boolean, getZoomScale?: () => number, pinchStep: (scaleFactor: number, midClientX: number, midClientY: number, dMidX: number, dMidY: number) => void, endPinch?: () => void, panBy: (dx: number, dy: number) => void } | null} [options.viewportController=null]
    * @param {(() => boolean) | null} [options.shouldConsumePointerDown=null]
    * @param {(() => boolean) | null} [options.shouldBlockRemoteKeyboard=null]
    */
@@ -536,16 +536,23 @@ export class InputCapture {
         touch.clientY - this._touchTap.startY,
       );
       const isZoomed = Boolean(this.viewportController && this.viewportController.isZoomed());
+      const isFitMode = Boolean(
+        this.viewportController && typeof this.viewportController.isFitMode === 'function'
+          ? this.viewportController.isFitMode()
+          : isZoomed,
+      );
       const threshold = isZoomed ? 8 : 12;
       if (totalDist >= threshold) {
         this._touchTap.moved = true;
       }
-      if (isZoomed && this._touchTap.moved) {
+      if (this._touchTap.moved && (isZoomed || isFitMode)) {
         event.preventDefault();
-        this.viewportController.panBy(
-          touch.clientX - this._touchTap.lastX,
-          touch.clientY - this._touchTap.lastY,
-        );
+        if (isZoomed) {
+          this.viewportController.panBy(
+            touch.clientX - this._touchTap.lastX,
+            touch.clientY - this._touchTap.lastY,
+          );
+        }
       }
       this._touchTap.lastX = touch.clientX;
       this._touchTap.lastY = touch.clientY;
