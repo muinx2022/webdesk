@@ -1056,7 +1056,26 @@ def test_cloudflare_turn_fetch_caching_and_fallback(tmp_path: Path, monkeypatch)
     )
     assert req0.get_method() == "POST"  # type: ignore[attr-defined]
     assert req0.get_header("Authorization") == "Bearer tok-abc"  # type: ignore[attr-defined]
+    ua = req0.get_header("User-agent")  # type: ignore[attr-defined]
+    assert isinstance(ua, str) and ua and not ua.startswith("Python-urllib")
     assert json.loads(req0.data.decode("utf-8")) == {"ttl": 86400}  # type: ignore[attr-defined]
+
+    # 1b. Production 201 response with iceServers as a 2-element list is returned intact
+    cf_list_payload = [
+        {"urls": ["stun:stun.cloudflare.com:3478"]},
+        {
+            "urls": ["turn:turn.cloudflare.com:3478?transport=udp"],
+            "username": "cf-u",
+            "credential": "cf-p",
+        },
+    ]
+
+    def _urlopen_list(_req, timeout=4.0):
+        return _FakeResp(201, {"iceServers": cf_list_payload})
+
+    monkeypatch.setattr(cfg_mod.urllib.request, "urlopen", _urlopen_list)
+    res_list = cfg_mod.fetch_cloudflare_turn_ice_servers("key-123", "tok-abc")
+    assert res_list == cf_list_payload
 
     # 2. Network error falls back safely to []
     def _urlopen_fail(_req, timeout=4.0):

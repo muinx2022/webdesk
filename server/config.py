@@ -252,6 +252,7 @@ def fetch_cloudflare_turn_ice_servers(
             "Authorization": f"Bearer {clean_token}",
             "Content-Type": "application/json",
             "Accept": "application/json",
+            "User-Agent": "Mozilla/5.0 (compatible; WebDeskServer/1.0)",
         },
     )
 
